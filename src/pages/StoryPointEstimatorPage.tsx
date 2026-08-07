@@ -1,13 +1,19 @@
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { ActionFooter } from '../features/story-point-estimator/components/ActionFooter'
+import { EmptyState } from '../features/story-point-estimator/components/EmptyState'
 import { InfoCard } from '../features/story-point-estimator/components/InfoCard'
+import { LoadingStep } from '../features/story-point-estimator/components/LoadingStep'
 import { PageHeader } from '../features/story-point-estimator/components/PageHeader'
 import { ProgressStepper } from '../features/story-point-estimator/components/ProgressStepper'
 import { SectionTitle } from '../features/story-point-estimator/components/SectionTitle'
 import { SegmentSelector } from '../features/story-point-estimator/components/SegmentSelector'
 import { StepCard } from '../features/story-point-estimator/components/StepCard'
+import { useLocalStorage } from '../features/story-point-estimator/hooks/useLocalStorage'
+import { ESTIMATE_MESSAGES, ESTIMATOR_STORAGE_KEY } from '../features/story-point-estimator/constants'
 import { estimateStory } from '../features/story-point-estimator/engine/rules'
 import type { EstimationFactors } from '../features/story-point-estimator/engine/types'
+
+const ResultView = lazy(() => import('../features/story-point-estimator/components/ResultView'))
 
 const storyTypes = ['Feature', 'Bug', 'Enhancement', 'Spike', 'Refactor', 'Technical Debt']
 
@@ -22,21 +28,136 @@ const dependencyOptions = ['None', 'One Team', 'Multiple Teams']
 const familiarityOptions = ['High', 'Medium', 'Low']
 const riskOptions = ['Low', 'Medium', 'High']
 
+type EstimatorState = {
+  step: number
+  storyTitle: string
+  storyDescription: string
+  storyType: string
+  backend: string
+  frontend: string
+  database: string
+  api: string
+  integrations: string
+  testing: string
+  unknowns: string
+  dependencies: string
+  familiarity: string
+  risk: string
+  hasStarted: boolean
+}
+
+const defaultEstimatorState: EstimatorState = {
+  step: 1,
+  storyTitle: '',
+  storyDescription: '',
+  storyType: 'Feature',
+  backend: 'None',
+  frontend: 'None',
+  database: 'None',
+  api: 'None',
+  integrations: 'None',
+  testing: 'Minimal',
+  unknowns: 'None',
+  dependencies: 'None',
+  familiarity: 'High',
+  risk: 'Low',
+  hasStarted: false,
+}
+
 export default function StoryPointEstimatorPage() {
-  const [step, setStep] = useState(1)
-  const [storyTitle, setStoryTitle] = useState('')
-  const [storyDescription, setStoryDescription] = useState('')
-  const [storyType, setStoryType] = useState('Feature')
-  const [backend, setBackend] = useState('None')
-  const [frontend, setFrontend] = useState('None')
-  const [database, setDatabase] = useState('None')
-  const [api, setApi] = useState('None')
-  const [integrations, setIntegrations] = useState('None')
-  const [testing, setTesting] = useState('Minimal')
-  const [unknowns, setUnknowns] = useState('None')
-  const [dependencies, setDependencies] = useState('None')
-  const [familiarity, setFamiliarity] = useState('High')
-  const [risk, setRisk] = useState('Low')
+  const [state, setState] = useLocalStorage<EstimatorState>(ESTIMATOR_STORAGE_KEY, defaultEstimatorState)
+  const [estimating, setEstimating] = useState(false)
+  const [estimateMessageIndex, setEstimateMessageIndex] = useState(0)
+  const [touched, setTouched] = useState({ storyTitle: false, storyDescription: false })
+
+  const setEstimatorState = useCallback(
+    (next: Partial<EstimatorState>) => {
+      setState((current) => ({ ...current, ...next }))
+    },
+    [setState],
+  )
+
+  const updateField = useCallback(
+    <K extends keyof EstimatorState>(field: K, value: EstimatorState[K]) => {
+      setEstimatorState({ [field]: value, hasStarted: true })
+    },
+    [setEstimatorState],
+  )
+
+  const updateStep = useCallback(
+    (value: number) => {
+      setEstimatorState({ step: value, hasStarted: true })
+    },
+    [setEstimatorState],
+  )
+
+  const {
+    step,
+    storyTitle,
+    storyDescription,
+    storyType,
+    backend,
+    frontend,
+    database,
+    api,
+    integrations,
+    testing,
+    unknowns,
+    dependencies,
+    familiarity,
+    risk,
+    hasStarted,
+  } = state
+
+  const handleNext = useCallback(() => {
+    updateStep(Math.min(4, step + 1))
+  }, [step, updateStep])
+
+  const handleBack = useCallback(() => {
+    updateStep(Math.max(1, step - 1))
+  }, [step, updateStep])
+
+  const handleStart = useCallback(() => {
+    setEstimatorState({ hasStarted: true })
+  }, [setEstimatorState])
+
+  const handleRestart = useCallback(() => {
+    setState(defaultEstimatorState)
+    setEstimating(false)
+    setEstimateMessageIndex(0)
+    setTouched({ storyTitle: false, storyDescription: false })
+  }, [setState])
+
+  const handleEstimate = useCallback(() => {
+    setEstimating(true)
+    setEstimateMessageIndex(0)
+    setEstimatorState({ hasStarted: true })
+  }, [setEstimatorState])
+
+  useEffect(() => {
+    if (!estimating) {
+      return undefined
+    }
+
+    const interval = window.setInterval(() => {
+      setEstimateMessageIndex((current) => (current + 1) % ESTIMATE_MESSAGES.length)
+    }, 1000)
+
+    const timeout = window.setTimeout(() => {
+      setEstimating(false)
+      setEstimatorState({ step: 4, hasStarted: true })
+    }, 1700)
+
+    return () => {
+      window.clearInterval(interval)
+      window.clearTimeout(timeout)
+    }
+  }, [estimating, setEstimatorState])
+
+  const isTitleInvalid = touched.storyTitle && storyTitle.trim().length === 0
+  const isDescriptionInvalid = touched.storyDescription && storyDescription.trim().length === 0
+  const isStepOneValid = storyTitle.trim().length > 0 && storyDescription.trim().length > 0
+  const isEmptyState = !hasStarted && step === 1
 
   const currentFactors: EstimationFactors = {
     backendWork: backend,
@@ -63,31 +184,57 @@ export default function StoryPointEstimatorPage() {
           >
             <div className="space-y-5">
               <div className="space-y-2">
-                <label className="text-sm font-medium text-slate-300">Story title</label>
+                <label htmlFor="story-title" className="text-sm font-medium text-slate-300">Story title</label>
                 <input
+                  id="story-title"
                   value={storyTitle}
-                  onChange={(event) => setStoryTitle(event.target.value)}
+                  onChange={(event) => {
+                    updateField('storyTitle', event.target.value)
+                    setTouched((current) => ({ ...current, storyTitle: true }))
+                  }}
                   placeholder="Implement Google OAuth login with email verification"
-                  className="w-full rounded-2xl border border-slate-700 bg-slate-950/70 px-4 py-3 text-sm text-white outline-none transition focus:border-cyan-400"
+                  aria-invalid={isTitleInvalid}
+                  aria-describedby="story-title-error"
+                  className={`w-full rounded-2xl border px-4 py-3 text-sm text-white outline-none transition focus:border-cyan-400 ${
+                    isTitleInvalid ? 'border-rose-500 bg-rose-500/5' : 'border-slate-700 bg-slate-950/70'
+                  }`}
                 />
+                {isTitleInvalid ? (
+                  <p id="story-title-error" className="mt-2 text-sm text-rose-400">
+                    Story title is required.
+                  </p>
+                ) : null}
               </div>
 
               <div className="space-y-2">
-                <label className="text-sm font-medium text-slate-300">Description</label>
+                <label htmlFor="story-description" className="text-sm font-medium text-slate-300">Description</label>
                 <textarea
+                  id="story-description"
                   value={storyDescription}
-                  onChange={(event) => setStoryDescription(event.target.value)}
+                  onChange={(event) => {
+                    updateField('storyDescription', event.target.value)
+                    setTouched((current) => ({ ...current, storyDescription: true }))
+                  }}
                   placeholder="Describe the work, the expected outcome, and any constraints."
                   rows={6}
-                  className="w-full rounded-2xl border border-slate-700 bg-slate-950/70 px-4 py-3 text-sm text-white outline-none transition focus:border-cyan-400"
+                  aria-invalid={isDescriptionInvalid}
+                  aria-describedby="story-description-error"
+                  className={`w-full rounded-2xl border px-4 py-3 text-sm text-white outline-none transition focus:border-cyan-400 ${
+                    isDescriptionInvalid ? 'border-rose-500 bg-rose-500/5' : 'border-slate-700 bg-slate-950/70'
+                  }`}
                 />
+                {isDescriptionInvalid ? (
+                  <p id="story-description-error" className="mt-2 text-sm text-rose-400">
+                    Description is required.
+                  </p>
+                ) : null}
               </div>
 
               <div className="space-y-2">
                 <label className="text-sm font-medium text-slate-300">Story Type</label>
                 <select
                   value={storyType}
-                  onChange={(event) => setStoryType(event.target.value)}
+                  onChange={(event) => updateField('storyType', event.target.value)}
                   className="w-full rounded-2xl border border-slate-700 bg-slate-950/70 px-4 py-3 text-sm text-white outline-none transition focus:border-cyan-400"
                 >
                   {storyTypes.map((type) => (
@@ -111,61 +258,61 @@ export default function StoryPointEstimatorPage() {
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                   <SectionTitle title="Backend Work" description="How much server-side implementation is likely involved?" />
                   <div className="mt-4">
-                    <SegmentSelector label="Scope" options={backendOptions} value={backend} onChange={setBackend} />
+                    <SegmentSelector label="Scope" options={backendOptions} value={backend} onChange={(value) => updateField('backend', value)} />
                   </div>
                 </div>
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                   <SectionTitle title="Frontend Work" description="How much UI and interaction work is expected?" />
                   <div className="mt-4">
-                    <SegmentSelector label="Scope" options={frontendOptions} value={frontend} onChange={setFrontend} />
+                    <SegmentSelector label="Scope" options={frontendOptions} value={frontend} onChange={(value) => updateField('frontend', value)} />
                   </div>
                 </div>
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                   <SectionTitle title="Database Changes" description="Will the story require data schema or migration work?" />
                   <div className="mt-4">
-                    <SegmentSelector label="Scope" options={databaseOptions} value={database} onChange={setDatabase} />
+                    <SegmentSelector label="Scope" options={databaseOptions} value={database} onChange={(value) => updateField('database', value)} />
                   </div>
                 </div>
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                   <SectionTitle title="API Changes" description="Will the story touch existing APIs or introduce new ones?" />
                   <div className="mt-4">
-                    <SegmentSelector label="Scope" options={apiOptions} value={api} onChange={setApi} />
+                    <SegmentSelector label="Scope" options={apiOptions} value={api} onChange={(value) => updateField('api', value)} />
                   </div>
                 </div>
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                   <SectionTitle title="Third Party Integrations" description="How many external services or integrations are involved?" />
                   <div className="mt-4">
-                    <SegmentSelector label="Scope" options={integrationOptions} value={integrations} onChange={setIntegrations} />
+                    <SegmentSelector label="Scope" options={integrationOptions} value={integrations} onChange={(value) => updateField('integrations', value)} />
                   </div>
                 </div>
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                   <SectionTitle title="Testing Effort" description="How much validation and regression coverage is expected?" />
                   <div className="mt-4">
-                    <SegmentSelector label="Scope" options={testingOptions} value={testing} onChange={setTesting} />
+                    <SegmentSelector label="Scope" options={testingOptions} value={testing} onChange={(value) => updateField('testing', value)} />
                   </div>
                 </div>
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                   <SectionTitle title="Unknowns" description="How much ambiguity surrounds the implementation?" />
                   <div className="mt-4">
-                    <SegmentSelector label="Scope" options={unknownOptions} value={unknowns} onChange={setUnknowns} />
+                    <SegmentSelector label="Scope" options={unknownOptions} value={unknowns} onChange={(value) => updateField('unknowns', value)} />
                   </div>
                 </div>
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                   <SectionTitle title="Dependencies" description="Will other teams or systems influence the work?" />
                   <div className="mt-4">
-                    <SegmentSelector label="Scope" options={dependencyOptions} value={dependencies} onChange={setDependencies} />
+                    <SegmentSelector label="Scope" options={dependencyOptions} value={dependencies} onChange={(value) => updateField('dependencies', value)} />
                   </div>
                 </div>
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                   <SectionTitle title="Team Familiarity" description="How comfortable is the team with the implementation area?" />
                   <div className="mt-4">
-                    <SegmentSelector label="Scope" options={familiarityOptions} value={familiarity} onChange={setFamiliarity} />
+                    <SegmentSelector label="Scope" options={familiarityOptions} value={familiarity} onChange={(value) => updateField('familiarity', value)} />
                   </div>
                 </div>
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                   <SectionTitle title="Risk" description="What level of uncertainty or delivery risk should be considered?" />
                   <div className="mt-4">
-                    <SegmentSelector label="Scope" options={riskOptions} value={risk} onChange={setRisk} />
+                    <SegmentSelector label="Scope" options={riskOptions} value={risk} onChange={(value) => updateField('risk', value)} />
                   </div>
                 </div>
               </div>
@@ -195,140 +342,52 @@ export default function StoryPointEstimatorPage() {
           </div>
         )
       case 4: {
-        const complexityLabel = estimationResult.totalScore >= 16 ? 'High Complexity' : estimationResult.totalScore >= 8 ? 'Medium Complexity' : 'Low Complexity'
-
-        const detailCards = [
-          {
-            title: 'Complexity',
-            value: complexityLabel,
-            description: 'Estimated implementation effort based on selected technical factors.',
-          },
-          {
-            title: 'Confidence',
-            value: `${estimationResult.confidence}%`,
-            description: 'Stability of this estimate based on the current story context.',
-          },
-          {
-            title: 'Total Score',
-            value: `${estimationResult.totalScore}`,
-            description: 'Combined score used to derive the final story point recommendation.',
-          },
-        ]
-
-        const estimatedDelivery = estimationResult.storyPoints <= 3 ? '1–2 days' : estimationResult.storyPoints <= 5 ? '3–5 days' : '1–2 weeks'
-        const sprintSuggestion = estimationResult.storyPoints <= 5 ? 'Current sprint' : 'Next sprint'
-        const healthLabel = estimationResult.totalScore >= 16 ? 'High risk' : estimationResult.totalScore >= 8 ? 'Needs split' : 'Healthy'
-
         return (
-          <div className="grid gap-8 w-full max-w-[1200px] px-6 py-8 mx-auto">
-            <header className="space-y-3">
-              <p className="text-sm uppercase tracking-widest text-cyan-400">Story point estimation result</p>
-              <h1 className="text-4xl font-semibold text-white sm:text-5xl">Estimate summary for your story</h1>
-              <p className="max-w-3xl text-base leading-7 text-slate-400">
-                Review the recommended points, the confidence level, and the most important factors affecting this estimate.
-              </p>
-            </header>
-
-            <section className="rounded-3xl border border-slate-800 bg-slate-950/90 p-10 text-center shadow-2xl">
-              <div className="space-y-6">
-                <div className="space-y-2">
-                  <p className="text-sm uppercase tracking-widest text-cyan-400">Result</p>
-                  <p className="text-7xl font-semibold leading-none text-white sm:text-8xl">{estimationResult.storyPoints}</p>
-                </div>
-                <div className="flex flex-col items-center justify-center gap-4 sm:flex-row sm:gap-8">
-                  <div className="rounded-3xl border border-slate-800 bg-slate-900/80 px-6 py-4">
-                    <p className="text-sm text-slate-400">Story Points</p>
-                    <p className="mt-2 text-3xl font-semibold text-white">{estimationResult.storyPoints}</p>
-                  </div>
-                  <div className="rounded-3xl border border-slate-800 bg-slate-900/80 px-6 py-4">
-                    <p className="text-sm text-slate-400">Complexity</p>
-                    <p className="mt-2 text-3xl font-semibold text-white">{complexityLabel}</p>
-                  </div>
-                  <div className="rounded-3xl border border-slate-800 bg-slate-900/80 px-6 py-4">
-                    <p className="text-sm text-slate-400">Confidence</p>
-                    <p className="mt-2 text-3xl font-semibold text-white">{estimationResult.confidence}%</p>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <section className="grid gap-4 sm:grid-cols-3">
-              {detailCards.map((card) => (
-                <div key={card.title} className="rounded-3xl border border-slate-800 bg-slate-950/90 p-6 h-full">
-                  <p className="text-sm uppercase tracking-wide text-slate-400">{card.title}</p>
-                  <p className="mt-6 text-3xl font-semibold text-white">{card.value}</p>
-                  <p className="mt-3 text-sm leading-6 text-slate-400">{card.description}</p>
-                </div>
-              ))}
-            </section>
-
-            <section className="grid gap-4 xl:grid-cols-3">
-              <div className="xl:col-span-2 rounded-3xl border border-slate-800 bg-slate-950/90 p-8">
-                <p className="text-sm uppercase tracking-wide text-cyan-400">Why this estimate?</p>
-                <div className="mt-6 space-y-5">
-                  {estimationResult.reasons.map((reason) => (
-                    <div key={reason} className="flex gap-4">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-cyan-500/15 text-cyan-300">✓</div>
-                      <div className="min-w-0">
-                        <p className="font-semibold text-white">{reason.split(':')[0] || 'Detail'}</p>
-                        <p className="mt-1 text-sm leading-6 text-slate-400">{reason}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-3xl border border-slate-800 bg-slate-950/90 p-8">
-                <p className="text-sm uppercase tracking-wide text-cyan-400">Recommendations</p>
-                <div className="mt-6 space-y-4">
-                  {estimationResult.recommendations.map((recommendation) => (
-                    <div key={recommendation} className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-                      <p className="font-semibold text-white">{recommendation}</p>
-                      <p className="mt-2 text-sm leading-6 text-slate-400">Use this recommendation to refine the story and improve planning confidence.</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
-
-            <section className="rounded-3xl border border-slate-800 bg-slate-950/90 p-8">
-              <p className="text-sm uppercase tracking-wide text-cyan-400">Engineering summary</p>
-              <div className="mt-6 grid gap-4 sm:grid-cols-3">
-                <div className="rounded-3xl bg-slate-900/80 p-5">
-                  <p className="text-sm text-slate-400">Estimated Delivery</p>
-                  <p className="mt-3 text-xl font-semibold text-white">{estimatedDelivery}</p>
-                </div>
-                <div className="rounded-3xl bg-slate-900/80 p-5">
-                  <p className="text-sm text-slate-400">Suggested Sprint</p>
-                  <p className="mt-3 text-xl font-semibold text-white">{sprintSuggestion}</p>
-                </div>
-                <div className="rounded-3xl bg-slate-900/80 p-5">
-                  <p className="text-sm text-slate-400">Story Health</p>
-                  <p className="mt-3 text-xl font-semibold text-white">{healthLabel}</p>
-                </div>
-              </div>
-            </section>
-
-            <div className="flex flex-col items-center justify-center gap-3 sm:flex-row sm:flex-wrap">
-              <button type="button" onClick={() => setStep(1)} className="rounded-full border border-slate-700 bg-slate-900/80 px-5 py-3 text-sm font-semibold text-white transition hover:border-slate-600">
-                Estimate Another Story
-              </button>
-              <button type="button" onClick={() => setStep(3)} className="rounded-full border border-slate-700 bg-slate-900/80 px-5 py-3 text-sm font-semibold text-white transition hover:border-slate-600">
-                Back
-              </button>
-              <button type="button" className="rounded-full bg-cyan-500 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400">
-                Copy Result
-              </button>
-              <button type="button" className="rounded-full bg-slate-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-600">
-                Export JSON
-              </button>
-            </div>
-          </div>
+          <Suspense fallback={<div className="rounded-3xl border border-slate-800 bg-slate-900/80 p-10 text-center text-slate-400">Loading result...</div>}>
+            <ResultView
+              storyTitle={storyTitle}
+              storyDescription={storyDescription}
+              storyType={storyType}
+              factors={currentFactors}
+              estimationResult={estimationResult}
+              onRestart={handleRestart}
+              onBack={handleBack}
+            />
+          </Suspense>
         )
       }
       default:
         return null
     }
+  }
+
+  if (estimating) {
+    return (
+      <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="space-y-6">
+          <PageHeader
+            title="Estimate with clarity"
+            description="A calm, structured experience for capturing the context behind a story before any estimation discussion begins."
+          />
+
+          <LoadingStep message={ESTIMATE_MESSAGES[estimateMessageIndex]} />
+        </div>
+      </div>
+    )
+  }
+
+  if (isEmptyState) {
+    return (
+      <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="space-y-6">
+          <PageHeader
+            title="Estimate with clarity"
+            description="A calm, structured experience for capturing the context behind a story before any estimation discussion begins."
+          />
+          <EmptyState onStart={handleStart} />
+        </div>
+      </div>
+    )
   }
 
   if (step === 4) {
@@ -351,9 +410,11 @@ export default function StoryPointEstimatorPage() {
           showBack={step > 1}
           showNext={step < 3}
           showSubmit={step === 3}
-          onBack={() => setStep((current) => Math.max(1, current - 1))}
-          onNext={() => setStep((current) => Math.min(4, current + 1))}
-          onSubmit={() => setStep(4)}
+          onBack={handleBack}
+          onNext={handleNext}
+          onSubmit={handleEstimate}
+          disableNext={step === 1 && !isStepOneValid}
+          disabled={step === 3 && !isStepOneValid}
           nextLabel="Next"
           submitLabel="Estimate Story"
         />

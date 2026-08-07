@@ -14,6 +14,9 @@ export function Header() {
           <Link to="/story-point-estimator" className="hover:text-white">
             Estimator
           </Link>
+          <Link to="/learn-story-points" className="hover:text-white">
+            Learn
+          </Link>
         </nav>
       </div>
     </header>

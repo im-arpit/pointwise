@@ -1,4 +1,4 @@
-import { CONFIDENCE_CONFIG, FACTOR_CONFIG, STORY_POINT_BUCKETS } from './constants'
+import { CONFIDENCE_CONFIG, FACTOR_CONFIG, FACTOR_METADATA, STORY_POINT_BUCKETS } from './constants'
 import type { EstimationFactors, EstimationResult } from './types'
 
 function getFactorScore(factors: EstimationFactors, factorName: keyof typeof FACTOR_CONFIG): number {
@@ -6,6 +6,61 @@ function getFactorScore(factors: EstimationFactors, factorName: keyof typeof FAC
   const factorValue = factors[factorName] as string
 
   return factorConfig[factorValue as keyof typeof factorConfig] ?? 0
+}
+
+function buildFactorContribution(factors: EstimationFactors, factorName: keyof typeof FACTOR_CONFIG) {
+  const impactScore = getFactorScore(factors, factorName)
+  const metadata = FACTOR_METADATA[factorName]
+
+  return {
+    key: factorName,
+    title: metadata.title,
+    explanation: metadata.explanation,
+    impactScore,
+    why: metadata.why,
+  }
+}
+
+function getSuggestedChildStorySizes(storyPoints: number): number[] {
+  const sizes: number[] = []
+  let remaining = storyPoints
+
+  while (remaining > 8) {
+    sizes.push(5)
+    remaining -= 5
+  }
+
+  if (remaining === 8) {
+    sizes.push(3, 5)
+  } else if (remaining === 7) {
+    sizes.push(5, 2)
+  } else if (remaining === 6) {
+    sizes.push(3, 3)
+  } else if (remaining === 5) {
+    sizes.push(5)
+  } else if (remaining === 4) {
+    sizes.push(2, 2)
+  } else if (remaining === 3) {
+    sizes.push(3)
+  } else if (remaining === 2) {
+    sizes.push(2)
+  }
+
+  return sizes
+}
+
+function getSplitSuggestion(storyPoints: number) {
+  if (storyPoints <= 5) {
+    return null
+  }
+
+  return {
+    totalSize: storyPoints,
+    message: 'This story should be split.',
+    why:
+      'Stories above 5 points are typically too large for a single planning unit and carry more uncertainty, so splitting improves predictability and delivery confidence.',
+    childStorySizes: getSuggestedChildStorySizes(storyPoints),
+  }
 }
 
 /**
@@ -83,6 +138,14 @@ export function buildReasons(factors: EstimationFactors): string[] {
   return reasons
 }
 
+export function buildFactorContributions(factors: EstimationFactors) {
+  return (Object.keys(FACTOR_CONFIG) as Array<keyof typeof FACTOR_CONFIG>)
+    .map((factorName) => buildFactorContribution(factors, factorName))
+    .filter((contribution) => contribution.impactScore > 0)
+    .sort((a, b) => b.impactScore - a.impactScore)
+    .slice(0, 5)
+}
+
 /**
  * Produce planning-focused recommendations based on the selected factors.
  */
@@ -121,12 +184,15 @@ export function buildRecommendations(factors: EstimationFactors): string[] {
  */
 export function estimateStory(factors: EstimationFactors): EstimationResult {
   const totalScore = calculateTotalScore(factors)
+  const storyPoints = scoreToStoryPoints(totalScore)
 
   return {
-    storyPoints: scoreToStoryPoints(totalScore),
+    storyPoints,
     confidence: calculateConfidence(factors),
     totalScore,
     reasons: buildReasons(factors),
     recommendations: buildRecommendations(factors),
+    factorContributions: buildFactorContributions(factors),
+    splitSuggestion: getSplitSuggestion(storyPoints),
   }
 }
